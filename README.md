@@ -2,6 +2,10 @@
 
 Orca plugin (manifest v2) that monitors AI provider quota usage (`claude`, `codex`, `antigravity`) and prepares a one-click handoff prompt to transition active chats to a fallback provider before hitting a rate limit.
 
+## Preview
+
+![Quota Handoff preview](assets/preview.png)
+
 ## Features
 
 - **Local RPC monitoring:** Reads `accounts.list` through Orca's local `RuntimeClient` (`orca-rpc.mjs`) with cross-platform resolution on Windows, macOS, and Linux. Fails gracefully with a clear panel status if the runtime client is unavailable.
