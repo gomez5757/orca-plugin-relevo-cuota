@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quota Handoff</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 12px;
+    font: 13px/1.4 var(--orca-font-sans, "Inter", system-ui, sans-serif);
+    color: var(--orca-foreground, #ececec);
+    background: var(--orca-background, #111);
+    font-variant-numeric: tabular-nums;
+  }
+  button, select, textarea {
+    font: inherit;
+    color: inherit;
+  }
+  button:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--orca-ring, #6ea8fe);
+    outline-offset: 2px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .title-wrap {
+    min-width: 0;
+  }
+  h1 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 650;
+  }
+  .subtitle {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    color: var(--orca-muted-foreground, #9ea3ad);
+  }
+  .btn {
+    border: 1px solid var(--orca-border, #333);
+    background: var(--orca-secondary, #23252a);
+    color: inherit;
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--orca-accent, #30333a);
+  }
+  .btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .btn-primary {
+    background: var(--orca-primary, #ececec);
+    color: var(--orca-primary-foreground, #111);
+    border-color: transparent;
+  }
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(0.92);
+    background: var(--orca-primary, #ececec);
+  }
+  .banner {
+    display: none;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    border-radius: 9px;
+    border: 1px solid var(--orca-border, #3a2d20);
+    background: color-mix(in srgb, #efb348 12%, transparent);
+    font-size: 12px;
+  }
+  .banner.visible { display: block; }
+  .banner.error {
+    border-color: color-mix(in srgb, #f36964 45%, var(--orca-border, #333));
+    background: color-mix(in srgb, #f36964 12%, transparent);
+  }
+  .cards {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .card {
+    padding: 10px 12px;
+    border: 1px solid var(--orca-border, #2d3036);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--orca-foreground, #fff) 4%, transparent);
+  }
+  .card.risk {
+    border-color: color-mix(in srgb, #efb348 60%, var(--orca-border, #333));
+  }
+  .card.danger {
+    border-color: color-mix(in srgb, #f36964 65%, var(--orca-border, #333));
+  }
+  .card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .provider-name {
+    font-size: 13.5px;
+    font-weight: 650;
+  }
+  .pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--orca-border, #333);
+    color: var(--orca-muted-foreground, #a0a6b0);
+  }
+  .pill.ok {
+    color: #52c47b;
+    border-color: color-mix(in srgb, #52c47b 45%, transparent);
+  }
+  .pill.warn {
+    color: #efb348;
+    border-color: color-mix(in srgb, #efb348 50%, transparent);
+  }
+  .pill.bad {
+    color: #f36964;
+    border-color: color-mix(in srgb, #f36964 50%, transparent);
+  }
+  .usage-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 5px;
+  }
+  .pct {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .meta {
+    font-size: 11.5px;
+    color: var(--orca-muted-foreground, #9ea3ad);
+    text-align: right;
+  }
+  .bar {
+    height: 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--orca-foreground, #fff) 12%, transparent);
+    overflow: hidden;
+    margin-bottom: 6px;
+  }
+  .bar > i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: #52c47b;
+  }
+  .card.risk .bar > i { background: #efb348; }
+  .card.danger .bar > i { background: #f36964; }
+  .windows {
+    display: grid;
+    gap: 2px;
+    font-size: 11.5px;
+    color: var(--orca-muted-foreground, #9ea3ad);
+  }
+  .win-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .advice {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--orca-border, #2a2c31);
+    font-size: 11.5px;
+    color: #efb348;
+  }
+  .prompt-box {
+    padding: 10px 12px;
+    border: 1px solid var(--orca-border, #2d3036);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--orca-foreground, #fff) 3%, transparent);
+  }
+  .prompt-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .prompt-head h2 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .selectors {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .field label {
+    display: block;
+    font-size: 11px;
+    color: var(--orca-muted-foreground, #9ea3ad);
+    margin-bottom: 3px;
+  }
+  select {
+    width: 100%;
+    padding: 4px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--orca-border, #333);
+    background: var(--orca-secondary, #23252a);
+    font-size: 12px;
+  }
+  textarea {
+    width: 100%;
+    min-height: 92px;
+    resize: vertical;
+    padding: 8px;
+    border-radius: 7px;
+    border: 1px solid var(--orca-border, #333);
+    background: var(--orca-background, #0d0d0f);
+    font-size: 12px;
+    line-height: 1.4;
+    margin-bottom: 8px;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .hint {
+    font-size: 11px;
+    color: var(--orca-muted-foreground, #9ea3ad);
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <h1>Quota Handoff</h1>
+      <p class="subtitle" id="statusLine">Checking provider quotas…</p>
+    </div>
+    <button class="btn" id="refreshBtn" type="button">Refresh</button>
+  </div>
+
+  <div class="banner" id="banner" role="status"></div>
+  <div class="cards" id="cards"></div>
+
+  <section class="prompt-box" aria-label="Handoff prompt">
+    <div class="prompt-head">
+      <h2>Handoff prompt</h2>
+      <span class="hint" id="thresholdNote">Threshold: 85%</span>
+    </div>
+    <div class="selectors">
+      <div class="field">
+        <label for="fromSelect">From</label>
+        <select id="fromSelect"></select>
+      </div>
+      <div class="field">
+        <label for="toSelect">To fallback</label>
+        <select id="toSelect"></select>
+      </div>
+    </div>
+    <textarea id="promptText" readonly placeholder="No handoff prompt generated yet."></textarea>
+    <div class="actions">
+      <span class="hint">Manual copy only — never auto-sent.</span>
+      <button class="btn btn-primary" id="copyBtn" type="button">Copy prompt</button>
+    </div>
+  </section>
+
+<script>
+const PROVIDER_ORDER = ['claude', 'codex', 'antigravity']
+const PROVIDER_NAMES = {
+  claude: 'Claude',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+}
+
+const statusLine = document.getElementById('statusLine')
+const refreshBtn = document.getElementById('refreshBtn')
+const banner = document.getElementById('banner')
+const cardsEl = document.getElementById('cards')
+const fromSelect = document.getElementById('fromSelect')
+const toSelect = document.getElementById('toSelect')
+const promptText = document.getElementById('promptText')
+const thresholdNote = document.getElementById('thresholdNote')
+const copyBtn = document.getElementById('copyBtn')
+
+let currentState = null
+let userPickedPair = false
+let copyResetTimer = null
+
+function makeEl(parent, tag, className, text) {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined && text !== null) node.textContent = text
+  parent.appendChild(node)
+  return node
+}
+
+function formatTime(ms) {
+  if (!ms) return ''
+  return new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+}
+
+function formatReset(ms) {
+  if (!ms) return ''
+  const diff = ms - Date.now()
+  if (diff <= 0) return 'renewing'
+  const mins = Math.max(1, Math.round(diff / 60000))
+  const days = Math.floor(mins / 1440)
+  const hours = Math.floor(mins / 60) % 24
+  if (days > 0) return `resets in ${days}d${hours ? ` ${hours}h` : ''}`
+  if (hours > 0) return `resets in ${hours}h${mins % 60 ? ` ${mins % 60}m` : ''}`
+  return `resets in ${mins}m`
+}
+
+function fillSelects(state) {
+  const prevFrom = fromSelect.value
+  const prevTo = toSelect.value
+  fromSelect.replaceChildren()
+  toSelect.replaceChildren()
+
+  for (const id of PROVIDER_ORDER) {
+    const label = PROVIDER_NAMES[id] || id
+    const o1 = document.createElement('option')
+    o1.value = id
+    o1.textContent = label
+    fromSelect.appendChild(o1)
+
+    const o2 = document.createElement('option')
+    o2.value = id
+    o2.textContent = label
+    toSelect.appendChild(o2)
+  }
+
+  const defaultFrom = state?.primaryProviderId || state?.worst?.id || 'claude'
+  const defaultTo = state?.recommended?.id || state?.nextAvailable?.id || PROVIDER_ORDER.find((id) => id !== defaultFrom) || 'codex'
+  fromSelect.value = userPickedPair && PROVIDER_ORDER.includes(prevFrom) ? prevFrom : defaultFrom
+  toSelect.value = userPickedPair && PROVIDER_ORDER.includes(prevTo) ? prevTo : defaultTo
+}
+
+function statusPillFor(provider) {
+  if (provider.peakPercent !== null && provider.peakPercent >= 95) return ['At limit', 'bad']
+  if (provider.isAtRisk) return ['Warning', 'warn']
+  if (provider.status === 'paused') return ['Paused', 'warn']
+  if (provider.status === 'error') return ['Error', 'bad']
+  if (provider.status === 'stale') return ['Stale', 'warn']
+  if (provider.status === 'unavailable') return ['No data', '']
+  return ['OK', 'ok']
+}
+
+function renderCards(state) {
+  cardsEl.replaceChildren()
+  const byId = new Map((state?.providers || []).map((p) => [p.id, p]))
+
+  for (const id of PROVIDER_ORDER) {
+    const p = byId.get(id) || {
+      id,
+      name: PROVIDER_NAMES[id] || id,
+      status: 'unavailable',
+      peakPercent: null,
+      windows: [],
+      isAtRisk: false,
+    }
+    const isDanger = p.peakPercent !== null && p.peakPercent >= 95
+    const cardCls = isDanger ? 'card danger' : p.isAtRisk ? 'card risk' : 'card'
+    const card = makeEl(cardsEl, 'article', cardCls)
+
+    const top = makeEl(card, 'div', 'card-top')
+    makeEl(top, 'span', 'provider-name', p.name)
+    const [pillLabel, pillTone] = statusPillFor(p)
+    makeEl(top, 'span', `pill ${pillTone}`.trim(), pillLabel)
+
+    const usageRow = makeEl(card, 'div', 'usage-row')
+    makeEl(usageRow, 'span', 'pct', p.peakPercent === null ? '--' : `${p.peakPercent}%`)
+    const metaParts = []
+    if (p.peakWindow?.label) metaParts.push(p.peakWindow.label)
+    if (p.updatedAt) metaParts.push(`at ${formatTime(p.updatedAt)}`)
+    makeEl(usageRow, 'span', 'meta', metaParts.join(' · ') || 'Waiting for reading')
+
+    const bar = makeEl(card, 'div', 'bar')
+    const fill = makeEl(bar, 'i')
+    fill.style.width = `${p.peakPercent === null ? 0 : Math.min(100, Math.max(0, p.peakPercent))}%`
+
+    if (Array.isArray(p.windows) && p.windows.length > 0) {
+      const wins = makeEl(card, 'div', 'windows')
+      for (const w of p.windows) {
+        const line = makeEl(wins, 'div', 'win-line')
+        makeEl(line, 'span', '', w.label || w.id)
+        const right = w.expired
+          ? 'expired'
+          : `${w.usedPercent === null ? '--' : `${w.usedPercent}%`}${w.resetsAt ? ` · ${formatReset(w.resetsAt)}` : ''}`
+        makeEl(line, 'span', '', right)
+      }
+    }
+
+    if (p.isAtRisk) {
+      const text = p.recommendedNextName
+        ? `Recommended handoff: switch to ${p.recommendedNextName}.`
+        : 'Above warning threshold. No healthy fallback is below threshold.'
+      makeEl(card, 'div', 'advice', text)
+    } else if (p.error) {
+      makeEl(card, 'div', 'meta', p.error)
+    }
+  }
+}
+
+function render(state) {
+  const hadState = Boolean(currentState)
+  currentState = state
+  const threshold = state?.settings?.warningThreshold ?? 85
+  thresholdNote.textContent = `Threshold: ${threshold}%`
+
+  if (!state?.ok) {
+    banner.className = 'banner visible error'
+    banner.textContent = state?.error || 'Could not reach Orca runtime RPC right now.'
+    statusLine.textContent = 'Runtime unavailable'
+  } else if (state.atRisk?.length > 0) {
+    banner.className = 'banner visible'
+    const names = state.atRisk.map((id) => PROVIDER_NAMES[id] || id).join(', ')
+    const nextText = state.recommended ? ` Suggested fallback: ${state.recommended.name}.` : ''
+    banner.textContent = `${names} reached ${threshold}% usage.${nextText}`
+    statusLine.textContent = `Updated ${formatTime(state.lastCheckedAt)}`
+  } else {
+    banner.className = 'banner'
+    banner.textContent = ''
+    statusLine.textContent = state.lastCheckedAt ? `Updated ${formatTime(state.lastCheckedAt)}` : 'Ready'
+  }
+
+  renderCards(state)
+  if (!hadState || !userPickedPair) {
+    fillSelects(state)
+    promptText.value = state?.handoffPrompt || ''
+  } else {
+    void regeneratePrompt()
+  }
+}
+
+async function requestState(force) {
+  refreshBtn.disabled = true
+  statusLine.textContent = force ? 'Refreshing…' : 'Checking…'
+  try {
+    const result = await orca.plugin.request('getState', { force: Boolean(force) }, { timeoutMs: 25000 })
+    render(result)
+  } catch (error) {
+    render({
+      ok: false,
+      error: error?.message || 'Unable to communicate with plugin worker.',
+      providers: [],
+      atRisk: [],
+      settings: { warningThreshold: 85 },
+      handoffPrompt: '',
+    })
+  } finally {
+    refreshBtn.disabled = false
+  }
+}
+
+async function regeneratePrompt() {
+  try {
+    const result = await orca.plugin.request('generatePrompt', {
+      providerId: fromSelect.value,
+      nextProviderId: toSelect.value,
+    })
+    if (result?.prompt) promptText.value = result.prompt
+  } catch {
+    // Keep existing prompt text if regeneration fails.
+  }
+}
+
+async function copyPrompt() {
+  const text = promptText.value
+  if (!text) return
+  let copied = false
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      copied = true
+    }
+  } catch {
+    copied = false
+  }
+  if (!copied) {
+    promptText.focus()
+    promptText.select()
+    try {
+      copied = document.execCommand('copy')
+    } catch {
+      copied = false
+    }
+  }
+  copyBtn.textContent = copied ? 'Copied' : 'Select & Ctrl+C'
+  clearTimeout(copyResetTimer)
+  copyResetTimer = setTimeout(() => {
+    copyBtn.textContent = 'Copy prompt'
+  }, 1800)
+}
+
+refreshBtn.addEventListener('click', () => void requestState(true))
+fromSelect.addEventListener('change', () => {
+  userPickedPair = true
+  void regeneratePrompt()
+})
+toSelect.addEventListener('change', () => {
+  userPickedPair = true
+  void regeneratePrompt()
+})
+copyBtn.addEventListener('click', () => void copyPrompt())
+
+if (typeof orca?.plugin?.on === 'function') {
+  try {
+    orca.plugin.on('state', (payload) => {
+      if (payload) render(payload)
+    })
+  } catch {
+    // Live push is optional; initial requestState covers loading.
+  }
+}
+
+void requestState(false)
+</script>
+</body>
+</html>

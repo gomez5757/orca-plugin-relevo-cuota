@@ -1,0 +1,82 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "relevo-cuota",
+  "publisher": "gomez5757",
+  "name": "Quota Handoff",
+  "version": "1.0.0",
+  "description": "Monitors AI provider quota usage and prepares a one-click handoff message to switch active chats to a fallback provider before you hit a rate limit.",
+  "license": "MIT",
+  "repository": "https://github.com/gomez5757/orca-plugin-relevo-cuota",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "pluginApi": 1,
+  "main": "main.mjs",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "handoff",
+        "title": "Quota Handoff",
+        "icon": "gauge",
+        "entry": "panel.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "check",
+        "title": "Quota Handoff: Check quotas now"
+      },
+      {
+        "id": "copyHandoff",
+        "title": "Quota Handoff: Generate handoff prompt"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "status",
+        "text": "Quota",
+        "icon": "gauge",
+        "tooltip": "Active provider quota & handoff advisor",
+        "command": "check"
+      }
+    ],
+    "settings": [
+      {
+        "key": "warningThreshold",
+        "title": "Warning threshold (%)",
+        "description": "Usage percentage that triggers a handoff recommendation and notification.",
+        "type": "integer",
+        "default": 85,
+        "minimum": 50,
+        "maximum": 99
+      },
+      {
+        "key": "preferredOrder",
+        "title": "Preferred provider order",
+        "description": "Comma-separated fallback order when choosing the next AI provider (for example: claude,codex,antigravity).",
+        "type": "string",
+        "default": "claude,codex,antigravity"
+      },
+      {
+        "key": "handoffTemplate",
+        "title": "Handoff prompt template",
+        "description": "Template used to build the transition message. Supports {provider}, {nextProvider}, and {usage}.",
+        "type": "string",
+        "default": "We are close to the rate limit on {provider} ({usage}% used). Please summarize the current task state, decisions made, files touched, and exact next step so I can continue cleanly in {nextProvider}."
+      }
+    ]
+  }
+}
