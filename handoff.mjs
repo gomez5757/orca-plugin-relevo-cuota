@@ -1,5 +1,13 @@
 // Pure quota evaluation and handoff prompt helpers (no Orca runtime or I/O).
 
+import {
+  DEFAULT_LANGUAGE,
+  getMessages,
+  normalizeLanguageSetting,
+  resolveLocale,
+  t,
+} from './i18n.mjs'
+
 export const DEFAULT_PROVIDERS = Object.freeze(['claude', 'codex', 'antigravity'])
 
 export const PROVIDER_LABELS = Object.freeze({
@@ -13,6 +21,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   preferredOrder: 'claude,codex,antigravity',
   handoffTemplate:
     'We are close to the rate limit on {provider} ({usage}% used). Please summarize the current task state, decisions made, files touched, and exact next step so I can continue cleanly in {nextProvider}.',
+  language: DEFAULT_LANGUAGE,
 })
 
 const STALE_AFTER_MS = 20 * 60 * 1000
@@ -52,42 +61,45 @@ export function normalizeSettings(raw = {}) {
 
   const rawTemplate = typeof raw?.handoffTemplate === 'string' ? raw.handoffTemplate.trim() : ''
   const handoffTemplate = rawTemplate || DEFAULT_SETTINGS.handoffTemplate
+  const language = normalizeLanguageSetting(raw?.language)
 
   return {
     warningThreshold,
     preferredOrder,
     order,
     handoffTemplate,
+    language,
   }
 }
 
-function formatWindowLabel(id, windowMinutes, group) {
+function formatWindowLabel(id, windowMinutes, group, dict) {
   let base
-  if (id === 'fableWeekly') base = 'Fable weekly'
-  else if (id === 'monthly') base = 'Monthly'
-  else if (windowMinutes === 10080) base = 'Weekly'
-  else if (windowMinutes === 300) base = '5h'
+  if (id === 'fableWeekly') base = t(dict, 'windowFableWeekly')
+  else if (id === 'monthly') base = t(dict, 'windowMonthly')
+  else if (windowMinutes === 10080) base = t(dict, 'windowWeekly')
+  else if (windowMinutes === 300) base = t(dict, 'windowHours', { count: 5 })
   else if (windowMinutes && windowMinutes > 0) {
-    if (windowMinutes >= 1440) base = `${Math.round(windowMinutes / 1440)}d`
-    else if (windowMinutes >= 60) base = `${Math.round(windowMinutes / 60)}h`
-    else base = `${windowMinutes}m`
+    if (windowMinutes >= 1440) base = t(dict, 'windowDays', { count: Math.round(windowMinutes / 1440) })
+    else if (windowMinutes >= 60) base = t(dict, 'windowHours', { count: Math.round(windowMinutes / 60) })
+    else base = t(dict, 'windowMinutes', { count: windowMinutes })
   } else {
-    base = id || 'Quota'
+    base = id || t(dict, 'windowQuota')
   }
   const cleanGroup = group
     ? String(group)
         .replace('Gemini Models', 'Gemini')
-        .replace('Claude and GPT models', 'Claude & GPT')
+        .replace('Claude and GPT models', t(dict, 'windowGroupClaudeGpt'))
+        .replace('Claude & GPT', t(dict, 'windowGroupClaudeGpt'))
     : ''
   return cleanGroup ? `${cleanGroup} · ${base}` : base
 }
 
-function toWindow(id, raw, now) {
+function toWindow(id, raw, now, dict) {
   const usedPercent = clampPercent(raw?.usedPercent)
   const resetsAt = finiteNum(raw?.resetsAt)
   const windowMinutes = finiteNum(raw?.windowMinutes)
   const expired = Boolean(resetsAt && resetsAt <= now)
-  const label = formatWindowLabel(id, windowMinutes, raw?.group)
+  const label = formatWindowLabel(id, windowMinutes, raw?.group, dict)
   return {
     id,
     label,
@@ -99,7 +111,8 @@ function toWindow(id, raw, now) {
   }
 }
 
-export function extractProviders(accountsData, now = Date.now()) {
+export function extractProviders(accountsData, now = Date.now(), locale = 'en') {
+  const dict = typeof locale === 'string' ? getMessages(locale) : locale || getMessages('en')
   const limits = accountsData?.rateLimits ?? {}
   return DEFAULT_PROVIDERS.map((id) => {
     const entry = limits[id] ?? null
@@ -109,14 +122,14 @@ export function extractProviders(accountsData, now = Date.now()) {
     const stale = Boolean(updatedAt && now - updatedAt > STALE_AFTER_MS)
 
     const rawWindows = entry?.buckets?.length
-      ? entry.buckets.map((bucket) => toWindow(bucket.id, bucket, now))
+      ? entry.buckets.map((bucket) => toWindow(bucket.id, bucket, now, dict))
       : [
-          entry?.session && toWindow('session', entry.session, now),
-          entry?.weekly && toWindow('weekly', entry.weekly, now),
+          entry?.session && toWindow('session', entry.session, now, dict),
+          entry?.weekly && toWindow('weekly', entry.weekly, now, dict),
         ].filter(Boolean)
 
-    if (entry?.fableWeekly) rawWindows.push(toWindow('fableWeekly', entry.fableWeekly, now))
-    if (entry?.monthly) rawWindows.push(toWindow('monthly', entry.monthly, now))
+    if (entry?.fableWeekly) rawWindows.push(toWindow('fableWeekly', entry.fableWeekly, now, dict))
+    if (entry?.monthly) rawWindows.push(toWindow('monthly', entry.monthly, now, dict))
 
     const activeWindows = rawWindows.filter((w) => !w.expired && w.usedPercent !== null)
     let peakWindow = null
@@ -158,20 +171,29 @@ export function buildHandoffPrompt({
   nextProvider,
   usage,
   template = DEFAULT_SETTINGS.handoffTemplate,
+  locale = 'en',
 }) {
+  const dict = typeof locale === 'string' ? getMessages(locale) : locale || getMessages('en')
   const safeProvider = providerLabel(provider)
-  const safeNext = nextProvider ? providerLabel(nextProvider) : 'an available fallback provider'
-  const safeUsage = usage === null || usage === undefined ? 'unknown' : String(Math.round(usage))
+  const safeNext = nextProvider ? providerLabel(nextProvider) : t(dict, 'fallbackProviderGeneric')
+  const numericUsage = finiteNum(usage)
+  const hasUsage = numericUsage !== null
+  const safeUsage = hasUsage ? String(Math.round(numericUsage)) : t(dict, 'usageUnknown')
   const replacements = {
     provider: safeProvider,
     nextProvider: safeNext,
     usage: safeUsage,
   }
-  const source = typeof template === 'string' && template.trim()
-    ? template
-    : DEFAULT_SETTINGS.handoffTemplate
+  const trimmed = typeof template === 'string' ? template.trim() : ''
+  const isCustomTemplate = Boolean(trimmed && trimmed !== DEFAULT_SETTINGS.handoffTemplate)
+  const source = isCustomTemplate
+    ? trimmed
+    : hasUsage
+      ? dict.defaultHandoffTemplate
+      : dict.defaultHandoffTemplateNoUsage
+  const rendered = isCustomTemplate && !hasUsage ? source.replace(/\{usage\}\s*%/g, () => safeUsage) : source
 
-  return source.replace(/\{(provider|nextProvider|usage)\}/g, (_, key) => replacements[key])
+  return rendered.replace(/\{(provider|nextProvider|usage)\}/g, (_, key) => replacements[key])
 }
 
 function selectFallback(providers, order, excludeId, threshold) {
@@ -201,12 +223,12 @@ function selectFallback(providers, order, excludeId, threshold) {
   return readable ?? null
 }
 
-function buildStatusBar(worst, atRiskCount, threshold) {
+function buildStatusBar(worst, atRiskCount, threshold, dict) {
   if (!worst || worst.peakPercent === null) {
     return {
-      text: 'Quota --',
+      text: t(dict, 'statusBarNoData'),
       tone: 'neutral',
-      tooltip: 'No active quota readings yet. Click to check quotas now.',
+      tooltip: t(dict, 'statusBarNoDataTooltip'),
     }
   }
 
@@ -219,15 +241,23 @@ function buildStatusBar(worst, atRiskCount, threshold) {
   else if (pct >= threshold) tone = 'warning'
 
   const windowNote = worst.peakWindow ? ` (${worst.peakWindow.label})` : ''
-  const riskNote = atRiskCount > 0 ? ` · ${atRiskCount} at/over ${threshold}%` : ''
-  const tooltip = `Highest quota: ${worst.name} ${pct}%${windowNote}${riskNote}`.slice(0, 256)
+  const tooltipKey = atRiskCount > 0 ? 'statusBarTooltipAtRisk' : 'statusBarTooltip'
+  const tooltip = t(dict, tooltipKey, {
+    provider: worst.name,
+    usage: pct,
+    window: windowNote,
+    count: atRiskCount,
+    threshold,
+  }).slice(0, 256)
 
   return { text, tone, tooltip }
 }
 
-export function evaluateQuotaHandoff(accountsData, rawSettings = {}, now = Date.now()) {
+export function evaluateQuotaHandoff(accountsData, rawSettings = {}, now = Date.now(), locale = null) {
   const settings = normalizeSettings(rawSettings)
-  const providers = extractProviders(accountsData, now)
+  const resolvedLocale = locale ? resolveLocale(locale) : resolveLocale(settings.language)
+  const dict = getMessages(resolvedLocale)
+  const providers = extractProviders(accountsData, now, dict)
   const orderRank = new Map(settings.order.map((id, index) => [id, index]))
 
   const withUsage = providers.filter((p) => p.peakPercent !== null)
@@ -272,6 +302,7 @@ export function evaluateQuotaHandoff(accountsData, rawSettings = {}, now = Date.
         nextProvider: targetFallback?.id ?? null,
         usage: primaryProvider.peakPercent,
         template: settings.handoffTemplate,
+        locale: resolvedLocale,
       })
     : ''
 
@@ -283,15 +314,16 @@ export function evaluateQuotaHandoff(accountsData, rawSettings = {}, now = Date.
       key: `${p.id}:${winId}:${resetStamp}`,
       providerId: p.id,
       providerName: p.name,
-      windowLabel: p.peakWindow?.label ?? 'Quota',
+      windowLabel: p.peakWindow?.label ?? t(dict, 'windowQuota'),
       usage: p.peakPercent,
       nextProviderName: fallback?.name ?? null,
     }
   })
 
-  const statusBar = buildStatusBar(worst, atRisk.length, settings.warningThreshold)
+  const statusBar = buildStatusBar(worst, atRisk.length, settings.warningThreshold, dict)
 
   return {
+    locale: resolvedLocale,
     settings,
     providers: enriched,
     atRisk: atRisk.map((p) => p.id),

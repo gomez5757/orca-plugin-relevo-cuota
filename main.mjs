@@ -4,6 +4,7 @@ import {
   evaluateQuotaHandoff,
   normalizeSettings,
 } from './handoff.mjs'
+import { getMessages, resolveLocale, t } from './i18n.mjs'
 import { rpcCall } from './orca-rpc.mjs'
 
 const POLL_INTERVAL_MS = 60 * 1000
@@ -14,17 +15,31 @@ let disposables = []
 let runId = 0
 let lastSnapshot = null
 let lastShownBar = ''
+let lastClientLocales = []
 const notifiedKeys = new Set()
 
-function formatRuntimeError(error) {
+function captureClientLocales(input) {
+  const raw = input?.clientLocales
+  if (Array.isArray(raw)) {
+    lastClientLocales = raw.filter((item) => typeof item === 'string' && item.trim())
+  } else if (typeof raw === 'string' && raw.trim()) {
+    lastClientLocales = [raw.trim()]
+  }
+}
+
+function currentLocale(settings) {
+  return resolveLocale(settings?.language, { candidates: lastClientLocales })
+}
+
+function formatRuntimeError(error, dict) {
   const code = error?.code || ''
   if (code === 'orca_runtime_client_not_found') {
-    return 'Orca local runtime client was not found on this machine.'
+    return t(dict, 'errorClientNotFound')
   }
   if (code === 'orca_runtime_client_invalid') {
-    return 'Orca local runtime client could not be loaded.'
+    return t(dict, 'errorClientInvalid')
   }
-  return error?.message ? String(error.message) : 'Could not reach Orca runtime RPC.'
+  return error?.message ? String(error.message) : t(dict, 'errorRpcUnreachable')
 }
 
 export default async function activate(orca) {
@@ -63,16 +78,21 @@ export default async function activate(orca) {
       .catch((error) => log(`statusBar: ${error?.code ?? error?.message ?? error}`))
   }
 
-  async function notifyAtRisk(evaluation) {
+  async function notifyAtRisk(evaluation, dict) {
     if (!isAlive() || !orca.host?.has?.('notifications.show')) return
     for (const alert of evaluation.alertKeys) {
       if (notifiedKeys.has(alert.key)) continue
       notifiedKeys.add(alert.key)
-      const fallbackText = alert.nextProviderName
-        ? ` Suggested fallback: ${alert.nextProviderName}.`
-        : ' No fallback provider is currently below your threshold.'
-      const title = `Quota warning: ${alert.providerName} at ${alert.usage}%`
-      const body = `${alert.windowLabel} reached ${evaluation.settings.warningThreshold}% threshold.${fallbackText} Open Quota Handoff to copy a transition prompt.`
+      const title = t(dict, 'notifyTitle', {
+        provider: alert.providerName,
+        usage: alert.usage,
+      })
+      const bodyKey = alert.nextProviderName ? 'notifyBodyWithFallback' : 'notifyBodyNoFallback'
+      const body = t(dict, bodyKey, {
+        window: alert.windowLabel,
+        threshold: evaluation.settings.warningThreshold,
+        nextProvider: alert.nextProviderName ?? '',
+      })
       await orca.host
         .call('notifications.show', { title, body })
         .catch((error) => log(`notify: ${error?.code ?? error?.message ?? error}`))
@@ -81,31 +101,34 @@ export default async function activate(orca) {
 
   async function checkQuotas({ force = false, notify = true } = {}) {
     const settings = await readSettings()
+    const locale = currentLocale(settings)
+    const dict = getMessages(locale)
     try {
       const data = await rpcCall('accounts.list', { refreshUsage: Boolean(force) }, RPC_TIMEOUT_MS)
       if (!data || typeof data !== 'object') {
-        throw new Error('Orca returned an empty accounts payload.')
+        throw new Error(t(dict, 'errorEmptyPayload'))
       }
-      const evaluation = evaluateQuotaHandoff(data, settings, Date.now())
+      const evaluation = evaluateQuotaHandoff(data, settings, Date.now(), locale)
       const snapshot = {
         ok: true,
         error: null,
         errorCode: null,
         lastCheckedAt: evaluation.evaluatedAt,
+        strings: dict,
         ...evaluation,
       }
       lastSnapshot = snapshot
       if (isAlive()) {
         await updateStatusBar(evaluation.statusBar)
-        if (notify) await notifyAtRisk(evaluation)
+        if (notify) await notifyAtRisk(evaluation, dict)
         orca.panels?.post?.('state', snapshot)
       }
       return snapshot
     } catch (error) {
-      const message = formatRuntimeError(error)
+      const message = formatRuntimeError(error, dict)
       log(`checkQuotas: ${message}`)
       const unavailableBar = {
-        text: 'Quota N/A',
+        text: t(dict, 'statusBarUnavailable'),
         tone: 'neutral',
         tooltip: message.slice(0, 256),
       }
@@ -114,6 +137,8 @@ export default async function activate(orca) {
         error: message,
         errorCode: error?.code ?? 'rpc_unavailable',
         lastCheckedAt: Date.now(),
+        locale,
+        strings: dict,
         settings,
         providers: lastSnapshot?.providers ?? [],
         atRisk: lastSnapshot?.atRisk ?? [],
@@ -136,8 +161,16 @@ export default async function activate(orca) {
 
   disposables.push(
     orca.panels.handle('getState', async (input) => {
+      captureClientLocales(input)
+      const settings = await readSettings()
+      const desiredLocale = currentLocale(settings)
       const force = Boolean(input?.force)
-      if (!force && lastSnapshot && Date.now() - lastSnapshot.lastCheckedAt < 10000) {
+      if (
+        !force &&
+        lastSnapshot &&
+        lastSnapshot.locale === desiredLocale &&
+        Date.now() - lastSnapshot.lastCheckedAt < 10000
+      ) {
         return lastSnapshot
       }
       return await checkQuotas({ force, notify: true })
@@ -146,7 +179,9 @@ export default async function activate(orca) {
 
   disposables.push(
     orca.panels.handle('generatePrompt', async (input) => {
+      captureClientLocales(input)
       const settings = await readSettings()
+      const locale = currentLocale(settings)
       const snapshot = lastSnapshot ?? (await checkQuotas({ force: false, notify: false }))
       const providerId = input?.providerId || snapshot.primaryProviderId || 'claude'
       const provider = snapshot.providers?.find((p) => p.id === providerId)
@@ -160,31 +195,41 @@ export default async function activate(orca) {
         nextProvider: nextProviderId,
         usage: provider?.peakPercent ?? null,
         template: settings.handoffTemplate,
+        locale,
       })
-      return { ok: true, prompt, providerId, nextProviderId }
+      return { ok: true, prompt, providerId, nextProviderId, locale }
     }),
   )
 
   disposables.push(
     orca.commands.register('check', async () => {
       const snapshot = await checkQuotas({ force: true, notify: true })
-      if (!snapshot.ok) return `Quota Handoff: ${snapshot.error}`
-      if (!snapshot.worst) return 'Quota Handoff: No active quota readings available yet.'
+      const dict = snapshot.strings ?? getMessages(snapshot.locale)
+      if (!snapshot.ok) return t(dict, 'cmdError', { error: snapshot.error })
+      if (!snapshot.worst) return t(dict, 'cmdNoReadings')
       if (snapshot.atRisk.length > 0) {
-        const next = snapshot.recommended ? ` Switch recommendation: ${snapshot.recommended.name}.` : ''
-        return `Quota warning: ${snapshot.worst.name} is at ${snapshot.worst.peakPercent}%.${next}`
+        const key = snapshot.recommended ? 'cmdWarningWithFallback' : 'cmdWarningNoFallback'
+        return t(dict, key, {
+          provider: snapshot.worst.name,
+          usage: snapshot.worst.peakPercent,
+          nextProvider: snapshot.recommended?.name ?? '',
+        })
       }
-      return `Quotas healthy. Highest usage: ${snapshot.worst.name} at ${snapshot.worst.peakPercent}%.`
+      return t(dict, 'cmdHealthy', {
+        provider: snapshot.worst.name,
+        usage: snapshot.worst.peakPercent,
+      })
     }),
   )
 
   disposables.push(
     orca.commands.register('copyHandoff', async () => {
       const snapshot = await checkQuotas({ force: false, notify: false })
+      const dict = snapshot.strings ?? getMessages(snapshot.locale)
       if (!snapshot.ok && !snapshot.handoffPrompt) {
-        return `Quota Handoff: ${snapshot.error}`
+        return t(dict, 'cmdError', { error: snapshot.error })
       }
-      return snapshot.handoffPrompt || 'No handoff prompt available yet.'
+      return snapshot.handoffPrompt || t(dict, 'cmdNoPrompt')
     }),
   )
 
@@ -217,4 +262,5 @@ export function deactivate() {
   }
   disposables = []
   lastShownBar = ''
+  lastClientLocales = []
 }

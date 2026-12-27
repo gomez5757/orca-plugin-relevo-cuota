@@ -245,7 +245,7 @@
 <body>
   <div class="header">
     <div class="title-wrap">
-      <h1>Quota Handoff</h1>
+      <h1 id="appTitle">Quota Handoff</h1>
       <p class="subtitle" id="statusLine">Checking provider quotas…</p>
     </div>
     <button class="btn" id="refreshBtn" type="button">Refresh</button>
@@ -254,24 +254,24 @@
   <div class="banner" id="banner" role="status"></div>
   <div class="cards" id="cards"></div>
 
-  <section class="prompt-box" aria-label="Handoff prompt">
+  <section class="prompt-box" id="promptSection" aria-label="Handoff prompt">
     <div class="prompt-head">
-      <h2>Handoff prompt</h2>
+      <h2 id="promptTitle">Handoff prompt</h2>
       <span class="hint" id="thresholdNote">Threshold: 85%</span>
     </div>
     <div class="selectors">
       <div class="field">
-        <label for="fromSelect">From</label>
+        <label for="fromSelect" id="fromLabel">From</label>
         <select id="fromSelect"></select>
       </div>
       <div class="field">
-        <label for="toSelect">To fallback</label>
+        <label for="toSelect" id="toLabel">To fallback</label>
         <select id="toSelect"></select>
       </div>
     </div>
     <textarea id="promptText" readonly placeholder="No handoff prompt generated yet."></textarea>
     <div class="actions">
-      <span class="hint">Manual copy only — never auto-sent.</span>
+      <span class="hint" id="manualCopyHint">Manual copy only — never auto-sent.</span>
       <button class="btn btn-primary" id="copyBtn" type="button">Copy prompt</button>
     </div>
   </section>
@@ -284,19 +284,115 @@ const PROVIDER_NAMES = {
   antigravity: 'Antigravity',
 }
 
+const FALLBACK_STRINGS = {
+  appTitle: 'Quota Handoff',
+  refresh: 'Refresh',
+  statusCheckingProviders: 'Checking provider quotas…',
+  statusChecking: 'Checking…',
+  statusRefreshing: 'Refreshing…',
+  runtimeUnavailable: 'Runtime unavailable',
+  ready: 'Ready',
+  updatedAt: 'Updated {time}',
+  handoffPromptTitle: 'Handoff prompt',
+  thresholdLabel: 'Threshold: {threshold}%',
+  fromLabel: 'From',
+  toFallbackLabel: 'To fallback',
+  promptPlaceholder: 'No handoff prompt generated yet.',
+  manualCopyHint: 'Manual copy only — never auto-sent.',
+  copyPrompt: 'Copy prompt',
+  copied: 'Copied',
+  selectAndCopy: 'Select & Ctrl+C',
+  pillAtLimit: 'At limit',
+  pillWarning: 'Warning',
+  pillPaused: 'Paused',
+  pillError: 'Error',
+  pillStale: 'Stale',
+  pillNoData: 'No data',
+  pillOk: 'OK',
+  atTime: 'at {time}',
+  waitingForReading: 'Waiting for reading',
+  expired: 'expired',
+  renewing: 'renewing',
+  resetInDays: 'resets in {days}d',
+  resetInDaysHours: 'resets in {days}d {hours}h',
+  resetInHours: 'resets in {hours}h',
+  resetInHoursMinutes: 'resets in {hours}h {minutes}m',
+  resetInMinutes: 'resets in {minutes}m',
+  recommendedHandoff: 'Recommended handoff: switch to {provider}.',
+  aboveThresholdNoFallback: 'Above warning threshold. No healthy fallback is below threshold.',
+  rpcUnavailableNow: 'Could not reach Orca runtime RPC right now.',
+  workerCommError: 'Unable to communicate with plugin worker.',
+  listSeparator: ', ',
+  bannerAtRiskWithFallback: '{providers} reached {threshold}% usage. Suggested fallback: {nextProvider}.',
+  bannerAtRiskNoFallback: '{providers} reached {threshold}% usage.',
+}
+
+const appTitleEl = document.getElementById('appTitle')
 const statusLine = document.getElementById('statusLine')
 const refreshBtn = document.getElementById('refreshBtn')
 const banner = document.getElementById('banner')
 const cardsEl = document.getElementById('cards')
+const promptSection = document.getElementById('promptSection')
+const promptTitle = document.getElementById('promptTitle')
+const fromLabel = document.getElementById('fromLabel')
+const toLabel = document.getElementById('toLabel')
 const fromSelect = document.getElementById('fromSelect')
 const toSelect = document.getElementById('toSelect')
 const promptText = document.getElementById('promptText')
 const thresholdNote = document.getElementById('thresholdNote')
+const manualCopyHint = document.getElementById('manualCopyHint')
 const copyBtn = document.getElementById('copyBtn')
 
 let currentState = null
+let currentLocale = 'en'
+let strings = FALLBACK_STRINGS
 let userPickedPair = false
 let copyResetTimer = null
+
+function t(key, vars) {
+  const template = strings?.[key] ?? FALLBACK_STRINGS[key] ?? key
+  if (!vars) return template
+  return String(template).replace(/\{(\w+)\}/g, (match, name) =>
+    Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined && vars[name] !== null
+      ? String(vars[name])
+      : match,
+  )
+}
+
+function getClientLocales() {
+  const list = []
+  if (Array.isArray(navigator.languages)) {
+    for (const item of navigator.languages) {
+      if (typeof item === 'string' && item.trim()) list.push(item.trim())
+    }
+  }
+  if (typeof navigator.language === 'string' && navigator.language.trim()) {
+    list.push(navigator.language.trim())
+  }
+  try {
+    const intlLocale = Intl.DateTimeFormat().resolvedOptions().locale
+    if (intlLocale) list.push(intlLocale)
+  } catch {
+    // Ignore Intl errors in restricted runtimes.
+  }
+  return [...new Set(list)]
+}
+
+function applyStaticStrings() {
+  document.documentElement.lang = currentLocale || 'en'
+  const title = t('appTitle')
+  document.title = title
+  appTitleEl.textContent = title
+  refreshBtn.textContent = t('refresh')
+  const promptHeader = t('handoffPromptTitle')
+  promptTitle.textContent = promptHeader
+  promptSection.setAttribute('aria-label', promptHeader)
+  fromLabel.textContent = t('fromLabel')
+  toLabel.textContent = t('toFallbackLabel')
+  promptText.placeholder = t('promptPlaceholder')
+  manualCopyHint.textContent = t('manualCopyHint')
+  if (!copyResetTimer) copyBtn.textContent = t('copyPrompt')
+}
 
 function makeEl(parent, tag, className, text) {
   const node = document.createElement(tag)
@@ -308,19 +404,28 @@ function makeEl(parent, tag, className, text) {
 
 function formatTime(ms) {
   if (!ms) return ''
-  return new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  return new Date(ms).toLocaleTimeString(currentLocale || undefined, { hour: '2-digit', minute: '2-digit' })
 }
 
 function formatReset(ms) {
   if (!ms) return ''
   const diff = ms - Date.now()
-  if (diff <= 0) return 'renewing'
+  if (diff <= 0) return t('renewing')
   const mins = Math.max(1, Math.round(diff / 60000))
   const days = Math.floor(mins / 1440)
   const hours = Math.floor(mins / 60) % 24
-  if (days > 0) return `resets in ${days}d${hours ? ` ${hours}h` : ''}`
-  if (hours > 0) return `resets in ${hours}h${mins % 60 ? ` ${mins % 60}m` : ''}`
-  return `resets in ${mins}m`
+  const remMins = mins % 60
+  if (days > 0) {
+    return hours > 0
+      ? t('resetInDaysHours', { days, hours })
+      : t('resetInDays', { days })
+  }
+  if (hours > 0) {
+    return remMins > 0
+      ? t('resetInHoursMinutes', { hours, minutes: remMins })
+      : t('resetInHours', { hours })
+  }
+  return t('resetInMinutes', { minutes: mins })
 }
 
 function fillSelects(state) {
@@ -349,13 +454,13 @@ function fillSelects(state) {
 }
 
 function statusPillFor(provider) {
-  if (provider.peakPercent !== null && provider.peakPercent >= 95) return ['At limit', 'bad']
-  if (provider.isAtRisk) return ['Warning', 'warn']
-  if (provider.status === 'paused') return ['Paused', 'warn']
-  if (provider.status === 'error') return ['Error', 'bad']
-  if (provider.status === 'stale') return ['Stale', 'warn']
-  if (provider.status === 'unavailable') return ['No data', '']
-  return ['OK', 'ok']
+  if (provider.peakPercent !== null && provider.peakPercent >= 95) return [t('pillAtLimit'), 'bad']
+  if (provider.isAtRisk) return [t('pillWarning'), 'warn']
+  if (provider.status === 'paused') return [t('pillPaused'), 'warn']
+  if (provider.status === 'error') return [t('pillError'), 'bad']
+  if (provider.status === 'stale') return [t('pillStale'), 'warn']
+  if (provider.status === 'unavailable') return [t('pillNoData'), '']
+  return [t('pillOk'), 'ok']
 }
 
 function renderCards(state) {
@@ -384,8 +489,8 @@ function renderCards(state) {
     makeEl(usageRow, 'span', 'pct', p.peakPercent === null ? '--' : `${p.peakPercent}%`)
     const metaParts = []
     if (p.peakWindow?.label) metaParts.push(p.peakWindow.label)
-    if (p.updatedAt) metaParts.push(`at ${formatTime(p.updatedAt)}`)
-    makeEl(usageRow, 'span', 'meta', metaParts.join(' · ') || 'Waiting for reading')
+    if (p.updatedAt) metaParts.push(t('atTime', { time: formatTime(p.updatedAt) }))
+    makeEl(usageRow, 'span', 'meta', metaParts.join(' · ') || t('waitingForReading'))
 
     const bar = makeEl(card, 'div', 'bar')
     const fill = makeEl(bar, 'i')
@@ -397,7 +502,7 @@ function renderCards(state) {
         const line = makeEl(wins, 'div', 'win-line')
         makeEl(line, 'span', '', w.label || w.id)
         const right = w.expired
-          ? 'expired'
+          ? t('expired')
           : `${w.usedPercent === null ? '--' : `${w.usedPercent}%`}${w.resetsAt ? ` · ${formatReset(w.resetsAt)}` : ''}`
         makeEl(line, 'span', '', right)
       }
@@ -405,8 +510,8 @@ function renderCards(state) {
 
     if (p.isAtRisk) {
       const text = p.recommendedNextName
-        ? `Recommended handoff: switch to ${p.recommendedNextName}.`
-        : 'Above warning threshold. No healthy fallback is below threshold.'
+        ? t('recommendedHandoff', { provider: p.recommendedNextName })
+        : t('aboveThresholdNoFallback')
       makeEl(card, 'div', 'advice', text)
     } else if (p.error) {
       makeEl(card, 'div', 'meta', p.error)
@@ -417,23 +522,37 @@ function renderCards(state) {
 function render(state) {
   const hadState = Boolean(currentState)
   currentState = state
+  if (state?.locale) currentLocale = state.locale
+  if (state?.strings) strings = { ...FALLBACK_STRINGS, ...state.strings }
+  applyStaticStrings()
+
   const threshold = state?.settings?.warningThreshold ?? 85
-  thresholdNote.textContent = `Threshold: ${threshold}%`
+  thresholdNote.textContent = t('thresholdLabel', { threshold })
 
   if (!state?.ok) {
     banner.className = 'banner visible error'
-    banner.textContent = state?.error || 'Could not reach Orca runtime RPC right now.'
-    statusLine.textContent = 'Runtime unavailable'
+    banner.textContent = state?.error || t('rpcUnavailableNow')
+    statusLine.textContent = t('runtimeUnavailable')
   } else if (state.atRisk?.length > 0) {
     banner.className = 'banner visible'
-    const names = state.atRisk.map((id) => PROVIDER_NAMES[id] || id).join(', ')
-    const nextText = state.recommended ? ` Suggested fallback: ${state.recommended.name}.` : ''
-    banner.textContent = `${names} reached ${threshold}% usage.${nextText}`
-    statusLine.textContent = `Updated ${formatTime(state.lastCheckedAt)}`
+    const names = state.atRisk.map((id) => PROVIDER_NAMES[id] || id).join(t('listSeparator'))
+    banner.textContent = state.recommended
+      ? t('bannerAtRiskWithFallback', {
+          providers: names,
+          threshold,
+          nextProvider: state.recommended.name,
+        })
+      : t('bannerAtRiskNoFallback', {
+          providers: names,
+          threshold,
+        })
+    statusLine.textContent = t('updatedAt', { time: formatTime(state.lastCheckedAt) })
   } else {
     banner.className = 'banner'
     banner.textContent = ''
-    statusLine.textContent = state.lastCheckedAt ? `Updated ${formatTime(state.lastCheckedAt)}` : 'Ready'
+    statusLine.textContent = state.lastCheckedAt
+      ? t('updatedAt', { time: formatTime(state.lastCheckedAt) })
+      : t('ready')
   }
 
   renderCards(state)
@@ -447,14 +566,18 @@ function render(state) {
 
 async function requestState(force) {
   refreshBtn.disabled = true
-  statusLine.textContent = force ? 'Refreshing…' : 'Checking…'
+  statusLine.textContent = force ? t('statusRefreshing') : t('statusChecking')
   try {
-    const result = await orca.plugin.request('getState', { force: Boolean(force) }, { timeoutMs: 25000 })
+    const result = await orca.plugin.request(
+      'getState',
+      { force: Boolean(force), clientLocales: getClientLocales() },
+      { timeoutMs: 25000 },
+    )
     render(result)
   } catch (error) {
     render({
       ok: false,
-      error: error?.message || 'Unable to communicate with plugin worker.',
+      error: error?.message || t('workerCommError'),
       providers: [],
       atRisk: [],
       settings: { warningThreshold: 85 },
@@ -470,6 +593,7 @@ async function regeneratePrompt() {
     const result = await orca.plugin.request('generatePrompt', {
       providerId: fromSelect.value,
       nextProviderId: toSelect.value,
+      clientLocales: getClientLocales(),
     })
     if (result?.prompt) promptText.value = result.prompt
   } catch {
@@ -498,10 +622,11 @@ async function copyPrompt() {
       copied = false
     }
   }
-  copyBtn.textContent = copied ? 'Copied' : 'Select & Ctrl+C'
+  copyBtn.textContent = copied ? t('copied') : t('selectAndCopy')
   clearTimeout(copyResetTimer)
   copyResetTimer = setTimeout(() => {
-    copyBtn.textContent = 'Copy prompt'
+    copyResetTimer = null
+    copyBtn.textContent = t('copyPrompt')
   }, 1800)
 }
 

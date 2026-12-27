@@ -1,5 +1,7 @@
 # Quota Handoff (`relevo-cuota`)
 
+[English](README.md) · [简体中文](README.zh-CN.md)
+
 Orca plugin (manifest v2) that monitors AI provider quota usage (`claude`, `codex`, `antigravity`) and prepares a one-click handoff prompt to transition active chats to a fallback provider before hitting a rate limit.
 
 ## Preview
@@ -13,6 +15,7 @@ Orca plugin (manifest v2) that monitors AI provider quota usage (`claude`, `code
 - **Status bar & deduplicated alerts:** Displays the highest active quota percentage in Orca's bottom status bar and shows a desktop notification at most once per provider, window, and reset cycle.
 - **One-click copy handoff prompt:** Sidebar panel shows cards for `claude`, `codex`, and `antigravity`, lets you customize the source/target pair, and copies the transition prompt with one click.
 - **No silent automation:** Never sends messages to any chat automatically. `newOperationId()` and `sendMutation()` are kept documented in `orca-rpc.mjs` for explicit, user-confirmed actions only.
+- **9 languages:** Auto-detects or lets you pick `en`, `zh-CN`, `es`, `ja`, `ko`, `pt-BR`, `de`, `fr`, or `ru`.
 
 ## Settings
 
@@ -21,6 +24,7 @@ Orca plugin (manifest v2) that monitors AI provider quota usage (`claude`, `code
 | `warningThreshold` | `85` | Usage percentage (`50`–`99`) that triggers a warning and handoff recommendation. |
 | `preferredOrder` | `claude,codex,antigravity` | Comma-separated fallback priority order. |
 | `handoffTemplate` | *(built-in)* | Prompt template supporting `{provider}`, `{nextProvider}`, and `{usage}`. |
+| `language` | `auto` | Display language (`auto`, `en`, `zh-CN`, `es`, `ja`, `ko`, `pt-BR`, `de`, `fr`, `ru`). |
 
 ## Commands
 
