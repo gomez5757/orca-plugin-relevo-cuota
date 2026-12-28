@@ -145,7 +145,7 @@ export function extractProviders(accountsData, now = Date.now(), locale = 'en') 
     let status = 'unavailable'
     if (paused) status = 'paused'
     else if (entry?.error || (entry?.status && entry.status !== 'ok')) status = 'error'
-    else if (!hasNumeric) status = 'unavailable'
+    else if (!rpcOk || updatedAt > now || !peakWindow) status = 'unavailable'
     else if (stale) status = 'stale'
     else status = 'ok'
 
@@ -153,7 +153,7 @@ export function extractProviders(accountsData, now = Date.now(), locale = 'en') 
       id,
       name: providerLabel(id),
       status,
-      ok: rpcOk && !paused,
+      ok: status === 'ok',
       stale,
       paused,
       updatedAt,
@@ -209,18 +209,7 @@ function selectFallback(providers, order, excludeId, threshold) {
       p.peakPercent !== null &&
       p.peakPercent < threshold,
   )
-  if (healthy) return healthy
-
-  // Second pass: stale-but-readable provider below threshold (better than nothing).
-  const readable = ordered.find(
-    (p) =>
-      p.id !== excludeId &&
-      !p.paused &&
-      p.status !== 'error' &&
-      p.peakPercent !== null &&
-      p.peakPercent < threshold,
-  )
-  return readable ?? null
+  return healthy ?? null
 }
 
 function buildStatusBar(worst, atRiskCount, threshold, dict) {
@@ -260,7 +249,7 @@ export function evaluateQuotaHandoff(accountsData, rawSettings = {}, now = Date.
   const providers = extractProviders(accountsData, now, dict)
   const orderRank = new Map(settings.order.map((id, index) => [id, index]))
 
-  const withUsage = providers.filter((p) => p.peakPercent !== null)
+  const withUsage = providers.filter((p) => p.ok && p.peakPercent !== null)
   const worst = withUsage
     .slice()
     .sort((a, b) => {
@@ -276,7 +265,7 @@ export function evaluateQuotaHandoff(accountsData, rawSettings = {}, now = Date.
     })
 
   const enriched = providers.map((p) => {
-    const isAtRisk = p.peakPercent !== null && p.peakPercent >= settings.warningThreshold
+    const isAtRisk = p.ok && p.peakPercent !== null && p.peakPercent >= settings.warningThreshold
     const fallback = selectFallback(providers, settings.order, p.id, settings.warningThreshold)
     return {
       ...p,
@@ -287,7 +276,7 @@ export function evaluateQuotaHandoff(accountsData, rawSettings = {}, now = Date.
   })
 
   const primaryRisk = atRisk[0] ?? null
-  const primaryProvider = primaryRisk ?? worst ?? enriched[0] ?? null
+  const primaryProvider = primaryRisk ?? worst ?? null
   const recommended = primaryRisk
     ? selectFallback(providers, settings.order, primaryRisk.id, settings.warningThreshold)
     : null

@@ -5,7 +5,7 @@
   "id": "relevo-cuota",
   "publisher": "gomez5757",
   "name": "Quota Handoff",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Monitors AI provider quota usage and prepares a one-click handoff message to switch active chats to a fallback provider before you hit a rate limit.",
   "license": "MIT",
   "repository": "https://github.com/gomez5757/orca-plugin-relevo-cuota",

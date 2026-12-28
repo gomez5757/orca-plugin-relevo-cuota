@@ -65,7 +65,6 @@ export default async function activate(orca) {
     if (!isAlive() || !orca.host?.has?.('statusBar.update')) return
     const next = `${bar.text}|${bar.tone}|${bar.tooltip}`
     if (next === lastShownBar) return
-    lastShownBar = next
     await orca.host
       .call('statusBar.update', {
         id: 'status',
@@ -75,6 +74,7 @@ export default async function activate(orca) {
         tooltip: bar.tooltip,
         visible: true,
       })
+      .then(() => { if (isAlive()) lastShownBar = next })
       .catch((error) => log(`statusBar: ${error?.code ?? error?.message ?? error}`))
   }
 
@@ -82,6 +82,7 @@ export default async function activate(orca) {
     if (!isAlive() || !orca.host?.has?.('notifications.show')) return
     for (const alert of evaluation.alertKeys) {
       if (notifiedKeys.has(alert.key)) continue
+      if (notifiedKeys.size >= 256) notifiedKeys.delete(notifiedKeys.values().next().value)
       notifiedKeys.add(alert.key)
       const title = t(dict, 'notifyTitle', {
         provider: alert.providerName,
@@ -95,11 +96,18 @@ export default async function activate(orca) {
       })
       await orca.host
         .call('notifications.show', { title, body })
-        .catch((error) => log(`notify: ${error?.code ?? error?.message ?? error}`))
+        .catch((error) => { notifiedKeys.delete(alert.key); log(`notify: ${error?.code ?? error?.message ?? error}`) })
     }
   }
 
-  async function checkQuotas({ force = false, notify = true } = {}) {
+  let queue = Promise.resolve()
+  function checkQuotas(options) {
+    const next = queue.then(() => readQuotas(options))
+    queue = next.catch(() => {})
+    return next
+  }
+
+  async function readQuotas({ force = false, notify = true } = {}) {
     const settings = await readSettings()
     const locale = currentLocale(settings)
     const dict = getMessages(locale)
@@ -182,14 +190,13 @@ export default async function activate(orca) {
       captureClientLocales(input)
       const settings = await readSettings()
       const locale = currentLocale(settings)
-      const snapshot = lastSnapshot ?? (await checkQuotas({ force: false, notify: false }))
+      const snapshot = await checkQuotas({ force: false, notify: false })
       const providerId = input?.providerId || snapshot.primaryProviderId || 'claude'
       const provider = snapshot.providers?.find((p) => p.id === providerId)
-      const nextProviderId =
-        input?.nextProviderId ||
-        snapshot.recommended?.id ||
-        snapshot.nextAvailable?.id ||
-        null
+      if (!provider?.ok) return { ok: false, error: t(locale, 'statusBarNoData') }
+      const preferred = input?.nextProviderId || provider.recommendedNext || snapshot.nextAvailable?.id
+      const nextProviderId = snapshot.providers.find(p => p.ok && p.id === preferred &&
+        p.id !== providerId && !p.isAtRisk)?.id ?? null
       const prompt = buildHandoffPrompt({
         provider: providerId,
         nextProvider: nextProviderId,
